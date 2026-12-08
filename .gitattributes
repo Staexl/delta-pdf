@@ -1,0 +1,9 @@
+* text=auto
+*.bcmap binary
+*.pfb binary
+*.ttf binary
+*.wasm binary
+*.ico binary
+*.png binary
+*.dll binary
+*.exe binary

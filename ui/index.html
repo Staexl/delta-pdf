@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#071426" />
+  <title>Delta PDF</title>
+  <meta name="description" content="Arrange PDF pages, merge documents, delete pages, and erase image areas. Your files stay on your device." />
+  <link rel="icon" href="./icons/32.png" type="image/png" />
+  <link rel="stylesheet" href="./style.css" />
+  <script src="./lib/pdf-lib.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <a class="brand" href="./index.html" aria-label="Delta PDF home">
+      <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M12 3 22 20H2Zm0 6.5L7.4 17h9.2Z"/></svg>
+      <span class="brand-name">Delta <b>PDF</b></span>
+    </a>
+    <span class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/></svg>Files stay on your device</span>
+  </header>
+  <main class="workspace">
+    <aside class="sources-panel" aria-label="Source documents">
+      <div class="side-heading"><h2>Documents</h2><span id="source-count">0</span></div>
+      <button class="button add-button" id="add-files"><span aria-hidden="true">+</span> Add PDFs</button>
+      <input type="file" id="file-input" accept="application/pdf,.pdf" multiple hidden />
+      <div id="sources" class="sources"><p class="quiet source-placeholder">Your PDFs will appear here.</p></div>
+      <div class="side-help"><strong>One finished PDF</strong><p>Add multiple documents to merge them. Arrange their pages in the workspace, then download.</p></div>
+    </aside>
+    <section class="main-panel" aria-label="PDF page workspace">
+      <div class="workspace-heading"><div><h1>Arrange your pages</h1><p id="workspace-description">Delete, reorder, or remove an image from a page.</p></div><button id="download" class="button primary" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-4-4 4 4 4-4M5 17v4h14v-4"/></svg>Download PDF</button></div>
+      <div class="toolbar"><div class="toolbar-left"><span id="page-count">0 pages</span><span class="divider"></span><button class="text-button" id="undo" disabled>Undo</button><button class="text-button" id="redo" disabled>Redo</button></div><div class="toolbar-right"><button class="text-button" id="delete-selected" disabled>Delete selected</button><button class="text-button" id="clear" disabled>Start over</button></div></div>
+      <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+      <div id="dropzone" class="dropzone">
+        <svg class="upload-symbol" viewBox="0 0 80 88" aria-hidden="true"><path d="M17 8h31l15 15v54H17z"/><path d="M48 8v16h15M28 43h23M28 52h23M28 61h14"/><path d="M10 18H6v65h45v-4"/></svg>
+        <h2>Bring your PDFs together</h2><p>Drop one or more PDFs here to begin.</p><button id="choose-files" class="button primary">Choose PDFs</button><span class="drop-note">Work with your reports, notes, or assignments.</span>
+      </div>
+      <div id="page-grid" class="page-grid" aria-label="Pages in output order" hidden></div>
+      <div class="workspace-footer"><p id="arrange-hint">Drag pages to change their order. Move buttons also work on phones.</p><div class="output-name"><label for="filename">Save as</label><input id="filename" value="edited-report" maxlength="100" aria-label="Output PDF filename"/><span>.pdf</span></div></div>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <div class="editor-header"><div><h2 id="editor-title">Erase an image area</h2><p id="editor-source"></p></div><button id="close-editor" class="icon-button" aria-label="Close page editor">&#10005;</button></div>
+    <div class="editor-guidance"><p>Draw a rectangle over the image you want to remove. You can mark more than one area.</p><p class="quiet">The selected areas become white. Applying edits rebuilds this page as an image; its text will no longer be selectable.</p></div>
+    <div class="editor-canvas-scroll"><div id="canvas-wrap" class="canvas-wrap"><canvas id="edit-canvas"></canvas><div id="selection" class="selection" hidden></div></div></div>
+    <div class="editor-footer"><span id="erase-count">No areas marked</span><div><button id="reset-areas" class="button">Reset areas</button><button id="apply-erase" class="button primary" disabled>Apply edits</button></div></div>
+  </dialog>
+  <div id="busy-overlay" class="busy-overlay" hidden><div class="busy-box" role="status"><span class="spinner"></span><strong id="busy-text">Opening PDFs…</strong><p>Please keep this tab open.</p></div></div>
+</body>
+</html>
