@@ -23,9 +23,10 @@ Get `DeltaPDF.exe` from the [latest release](https://github.com/Staexl/delta-pdf
 
 Files never leave your device. The program does no network requests of its own; PDFs are read locally, edited in
 memory and written only where you choose in the Save As dialog. There is no telemetry, no installer and no registry
-use. The only folder it writes to is its own data folder, `%LOCALAPPDATA%\DeltaPDF`: the unpacked interface
-(`ui-<version>-<hash>\`), the WebView2 profile (`webview\`), a copy of `WebView2Loader.dll` (`runtime\`) and the window
-position (`window.dat`). Delete that folder to remove every trace.
+use. The only folder it writes to is its own data folder, `%LOCALAPPDATA%\DeltaPDF`: the WebView2 profile (`webview\`), a
+copy of `WebView2Loader.dll` (`runtime\`) and the window position (`window.dat`). The interface is served from inside
+the executable. Delete that folder to remove every trace; version 1.0.0 also left a `ui-1.0.0-<hash>\` folder there
+that nothing uses any more.
 
 ## Portable use
 

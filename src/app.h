@@ -7,7 +7,7 @@
 #include "json.h"
 
 #define DP_PATH 1040
-#define DP_VERSION_TEXT "1.0.0"
+#define DP_VERSION_TEXT "1.0.1"
 #define DP_WINDOW_CLASS L"DeltaPDFWindow"
 
 typedef struct {

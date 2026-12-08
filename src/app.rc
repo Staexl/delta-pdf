@@ -2,8 +2,8 @@
 1 ICON "../assets/delta-pdf.ico"
 1 RT_MANIFEST "delta-pdf.manifest"
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,0,1,0
+PRODUCTVERSION 1,0,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS VOS_NT_WINDOWS32
@@ -16,11 +16,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Delta\0"
             VALUE "FileDescription", "Delta PDF\0"
-            VALUE "FileVersion", "1.0.0.0\0"
+            VALUE "FileVersion", "1.0.1.0\0"
             VALUE "InternalName", "DeltaPDF\0"
             VALUE "OriginalFilename", "DeltaPDF.exe\0"
             VALUE "ProductName", "Delta PDF\0"
-            VALUE "ProductVersion", "1.0.0.0\0"
+            VALUE "ProductVersion", "1.0.1.0\0"
         END
     END
     BLOCK "VarFileInfo"

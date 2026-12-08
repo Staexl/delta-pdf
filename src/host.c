@@ -139,83 +139,56 @@ static int has_pdf_extension(const wchar_t *name) {
 
 /* ------------------------------------------------------------ embedded files */
 
-/* The build embeds every interface file as RCDATA plus a manifest of "id<TAB>relative/path" lines. They are
- * unpacked once into %LOCALAPPDATA%\DeltaPDF\ui-<version>-<hash>\ and served through a virtual host folder
- * mapping. Why a folder and not WebResourceRequested: requests made from inside pdf.js's dedicated worker
- * (cmaps, standard fonts, wasm) are not guaranteed to be visible to a WebResourceRequested handler of the
- * page, while the folder mapping lives in the network stack and answers for every frame and worker. */
-static unsigned long hash_bytes(unsigned long hash, const void *data, size_t size) {
-    const unsigned char *bytes = data;
-    for (size_t i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 16777619UL;
-    return hash;
-}
+/* The build embeds every interface file as RCDATA plus a manifest of "id<TAB>relative/path" lines, and the host
+ * answers the page's requests for https://pdf.delta/... itself (resource_invoke), straight from those resources.
+ * 1.0.0 unpacked them into %LOCALAPPDATA%\DeltaPDF\ui-...\ and mapped that folder as a virtual host, but since
+ * 2026-12-08 WebView2's sandboxed network service may refuse to read such folders (ERR_ACCESS_DENIED: the window
+ * showed "can't reach this page"), so nothing is unpacked any more. Development builds without embedded files
+ * (-Dev, or DELTA_PDF_UI_DIR) serve ui\ from disk through the same handler. */
+static const char *g_manifest;
+static DWORD g_manifest_size;
 
-static int extract_interface(const wchar_t *target) {
-    DWORD manifest_size = 0;
-    const char *manifest = find_resource(RESOURCE_UI_MANIFEST, &manifest_size);
-    if (!manifest) return 0;
-    wchar_t marker[DP_PATH];
-    host_join(marker, target, L".complete");
-    if (GetFileAttributesW(marker) != INVALID_FILE_ATTRIBUTES) return 1;
-    host_make_directories(target);
-    const char *cursor = manifest, *end = manifest + manifest_size;
-    int extracted = 0, failed = 0;
+/* The embedded bytes of a relative path such as "lib/pdf.worker.min.mjs", or NULL. */
+static const void *embedded_file(const char *relative, DWORD *size) {
+    size_t wanted = strlen(relative);
+    const char *cursor = g_manifest, *end = g_manifest + g_manifest_size;
     while (cursor < end) {
         const char *line_end = memchr(cursor, '\n', (size_t)(end - cursor));
         if (!line_end) line_end = end;
         const char *tab = memchr(cursor, '\t', (size_t)(line_end - cursor));
         if (tab) {
-            int id = atoi(cursor);
-            char relative[260];
             size_t length = (size_t)(line_end - tab - 1);
             while (length && (tab[length] == '\r' || tab[length] == ' ')) --length;
-            if (id > 0 && length > 0 && length < sizeof(relative)) {
-                memcpy(relative, tab + 1, length);
-                relative[length] = 0;
-                if (!strstr(relative, "..") && !strchr(relative, ':') && relative[0] != '/' && relative[0] != '\\') {
-                    wchar_t wide[260], path[DP_PATH], folder[DP_PATH];
-                    MultiByteToWideChar(CP_UTF8, 0, relative, -1, wide, 260);
-                    for (wchar_t *c = wide; *c; ++c) if (*c == L'/') *c = L'\\';
-                    host_join(path, target, wide);
-                    wcscpy(folder, path);
-                    wchar_t *slash = wcsrchr(folder, L'\\');
-                    if (slash) { *slash = 0; host_make_directories(folder); }
-                    DWORD size = 0;
-                    const void *data = find_resource(id, &size);
-                    WIN32_FILE_ATTRIBUTE_DATA existing;
-                    if (data && GetFileAttributesExW(path, GetFileExInfoStandard, &existing) && existing.nFileSizeHigh == 0 && existing.nFileSizeLow == size) {
-                        ++extracted;   /* a window that started a moment earlier already wrote it (renames are atomic) */
-                    } else if (data && write_file_atomic(path, data, size)) ++extracted;
-                    else ++failed;
-                }
-            }
+            if (length == wanted && !memcmp(tab + 1, relative, wanted)) return find_resource(atoi(cursor), size);
         }
         cursor = line_end + 1;
     }
-    if (failed) return 0;
-    write_file(marker, "ok", 2);
-    return extracted > 0;
+    return NULL;
+}
+
+static void *read_whole_file(const wchar_t *path, DWORD *size) {
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE) return NULL;
+    LARGE_INTEGER length;
+    void *data = NULL;
+    if (GetFileSizeEx(file, &length) && length.QuadPart >= 0 && length.QuadPart < 256LL * 1024 * 1024) {
+        DWORD wanted = (DWORD)length.QuadPart, read = 0;
+        data = malloc(wanted ? wanted : 1);
+        if (data && ReadFile(file, data, wanted, &read, NULL) && read == wanted) *size = wanted;
+        else { free(data); data = NULL; }
+    }
+    CloseHandle(file);
+    return data;
 }
 
 static int locate_interface(void) {
     wchar_t candidate[DP_PATH];
     DWORD length = GetEnvironmentVariableW(L"DELTA_PDF_UI_DIR", candidate, DP_PATH);
     if (length && length < DP_PATH && directory_exists(candidate)) { wcscpy(g_ui_dir, candidate); return 1; }
-    DWORD manifest_size = 0;
-    const char *manifest = find_resource(RESOURCE_UI_MANIFEST, &manifest_size);
-    if (manifest) {
-        unsigned long hash = hash_bytes(2166136261UL, manifest, manifest_size);
-        /* The manifest lists ids in file order; folding in each file's size makes the folder name change with the content. */
-        for (int id = 300; id < 300 + 4000; ++id) {
-            DWORD size = 0;
-            if (!find_resource(id, &size)) break;
-            hash = hash_bytes(hash, &size, sizeof(size));
-        }
-        wchar_t name[64];
-        swprintf(name, 64, L"ui-%ls-%08lx", L"" DP_VERSION_TEXT, hash);
-        host_join(candidate, g_config->state_dir, name);
-        if (extract_interface(candidate)) { wcscpy(g_ui_dir, candidate); return 1; }
-    }
+    g_manifest = find_resource(RESOURCE_UI_MANIFEST, &g_manifest_size);
+    if (g_manifest && g_manifest_size) { wcscpy(g_ui_dir, L"(embedded in the executable)"); return 1; }
+    g_manifest = NULL;
     /* Development builds without embedded files (-Dev): ui\ next to the executable or one level up. */
     wchar_t executable[DP_PATH];
     GetModuleFileNameW(NULL, executable, DP_PATH);
@@ -548,6 +521,112 @@ static ICoreWebView2PermissionRequestedEventHandlerVtbl permission_table = {
     permission_query, permission_add_ref, permission_release, permission_invoke };
 static ICoreWebView2PermissionRequestedEventHandler permission_handler = { &permission_table };
 
+/* Answers every request for https://pdf.delta/<path> from the embedded files (or ui\ on disk in development builds).
+ * The filter covers all request source kinds, so pdf.js's dedicated worker (cmaps, fonts, wasm) is served too. */
+static const wchar_t *content_type(const char *relative) {
+    const char *name = strrchr(relative, '/');
+    const char *dot = strrchr(name ? name : relative, '.');
+    if (!dot) return L"application/octet-stream";
+    if (!_stricmp(dot, ".html")) return L"text/html; charset=utf-8";
+    if (!_stricmp(dot, ".js") || !_stricmp(dot, ".mjs")) return L"text/javascript; charset=utf-8";
+    if (!_stricmp(dot, ".css")) return L"text/css; charset=utf-8";
+    if (!_stricmp(dot, ".wasm")) return L"application/wasm";
+    if (!_stricmp(dot, ".json")) return L"application/json";
+    if (!_stricmp(dot, ".png")) return L"image/png";
+    if (!_stricmp(dot, ".svg")) return L"image/svg+xml";
+    if (!_stricmp(dot, ".ttf")) return L"font/ttf";
+    if (!_stricmp(dot, ".txt") || !_stricmp(dot, ".md")) return L"text/plain; charset=utf-8";
+    return L"application/octet-stream";   /* .bcmap, .pfb and the license files are read as bytes */
+}
+
+static int hex_digit(wchar_t c) {
+    if (c >= L'0' && c <= L'9') return c - L'0';
+    if (c >= L'a' && c <= L'f') return c - L'a' + 10;
+    if (c >= L'A' && c <= L'F') return c - L'A' + 10;
+    return -1;
+}
+
+/* "https://pdf.delta/lib/x.mjs?v=1" -> "lib/x.mjs"; "" -> "index.html". 0 for anything outside the interface. */
+static int request_path(const wchar_t *uri, char *relative, size_t capacity) {
+    size_t origin = wcslen(UI_ORIGIN), out = 0;
+    if (_wcsnicmp(uri, UI_ORIGIN, origin)) return 0;
+    for (const wchar_t *c = uri + origin; *c && *c != L'?' && *c != L'#'; ++c) {
+        int ch = *c;
+        if (ch == L'%' && hex_digit(c[1]) >= 0 && hex_digit(c[2]) >= 0) { ch = hex_digit(c[1]) * 16 + hex_digit(c[2]); c += 2; }
+        if (ch < 0x20 || ch > 0x7e || out + 1 >= capacity) return 0;
+        relative[out++] = (char)ch;
+    }
+    relative[out] = 0;
+    if (!out || relative[out - 1] == '/') {
+        if (out + sizeof("index.html") > capacity) return 0;
+        strcat(relative, "index.html");
+    }
+    return !strstr(relative, "..") && !strchr(relative, ':') && !strchr(relative, '\\') && relative[0] != '/';
+}
+
+DEFINE_HANDLER_BASE(ICoreWebView2WebResourceRequestedEventHandler, resource)
+static HRESULT STDMETHODCALLTYPE resource_invoke(ICoreWebView2WebResourceRequestedEventHandler *self,
+        ICoreWebView2 *sender, ICoreWebView2WebResourceRequestedEventArgs *arguments) {
+    ICoreWebView2WebResourceRequest *request = NULL;
+    LPWSTR uri = NULL;
+    char relative[300] = "";
+    int valid = 0;
+    if (SUCCEEDED(ICoreWebView2WebResourceRequestedEventArgs_get_Request(arguments, &request)) && request) {
+        if (SUCCEEDED(ICoreWebView2WebResourceRequest_get_Uri(request, &uri)) && uri) {
+            valid = request_path(uri, relative, sizeof(relative));
+            CoTaskMemFree(uri);
+        }
+        ICoreWebView2WebResourceRequest_Release(request);
+    }
+    const void *data = NULL;
+    void *owned = NULL;
+    DWORD size = 0;
+    if (valid && g_manifest) data = embedded_file(relative, &size);
+    else if (valid) {
+        wchar_t wide[300], path[DP_PATH];
+        MultiByteToWideChar(CP_UTF8, 0, relative, -1, wide, 300);
+        for (wchar_t *c = wide; *c; ++c) if (*c == L'/') *c = L'\\';
+        host_join(path, g_ui_dir, wide);
+        data = owned = read_whole_file(path, &size);
+    }
+    IStream *stream = NULL;
+    ICoreWebView2WebResourceResponse *response = NULL;
+    if (data && (stream = SHCreateMemStream((const BYTE *)data, size)) != NULL) {
+        wchar_t headers[160];
+        swprintf(headers, 160, L"Content-Type: %ls\r\nCache-Control: no-store", content_type(relative));
+        ICoreWebView2Environment_CreateWebResourceResponse(g_environment, stream, 200, L"OK", headers, &response);
+    } else {
+        ICoreWebView2Environment_CreateWebResourceResponse(g_environment, NULL, 404, L"Not Found", L"Content-Type: text/plain", &response);
+        dp_log("not found: %s", valid ? relative : "(outside the interface)");
+    }
+    if (response) {
+        ICoreWebView2WebResourceRequestedEventArgs_put_Response(arguments, response);
+        ICoreWebView2WebResourceResponse_Release(response);
+    }
+    if (stream) IStream_Release(stream);
+    free(owned);
+    return S_OK;
+}
+static ICoreWebView2WebResourceRequestedEventHandlerVtbl resource_table = {
+    resource_query, resource_add_ref, resource_release, resource_invoke };
+static ICoreWebView2WebResourceRequestedEventHandler resource_handler = { &resource_table };
+
+/* Logs a failed navigation with its error status: the 1.0.0 folder-mapping failure only showed up as a timeout. */
+DEFINE_HANDLER_BASE(ICoreWebView2NavigationCompletedEventHandler, completed)
+static HRESULT STDMETHODCALLTYPE completed_invoke(ICoreWebView2NavigationCompletedEventHandler *self,
+        ICoreWebView2 *sender, ICoreWebView2NavigationCompletedEventArgs *arguments) {
+    BOOL success = TRUE;
+    COREWEBVIEW2_WEB_ERROR_STATUS status = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+    if (SUCCEEDED(ICoreWebView2NavigationCompletedEventArgs_get_IsSuccess(arguments, &success)) && !success) {
+        ICoreWebView2NavigationCompletedEventArgs_get_WebErrorStatus(arguments, &status);
+        dp_log("navigation failed: web error status %d", (int)status);
+    }
+    return S_OK;
+}
+static ICoreWebView2NavigationCompletedEventHandlerVtbl completed_table = {
+    completed_query, completed_add_ref, completed_release, completed_invoke };
+static ICoreWebView2NavigationCompletedEventHandler completed_handler = { &completed_table };
+
 /* The download operation ends: tell the page what really happened. */
 DEFINE_HANDLER_BASE(ICoreWebView2StateChangedEventHandler, savestate)
 static HRESULT STDMETHODCALLTYPE savestate_invoke(ICoreWebView2StateChangedEventHandler *self, ICoreWebView2DownloadOperation *sender, IUnknown *arguments) {
@@ -730,6 +809,7 @@ static void configure_view(void) {
     EventRegistrationToken token;
     ICoreWebView2_add_WebMessageReceived(g_view, &message_handler, &token);
     ICoreWebView2_add_NavigationStarting(g_view, &navigation_handler, &token);
+    ICoreWebView2_add_NavigationCompleted(g_view, &completed_handler, &token);
     ICoreWebView2_add_NewWindowRequested(g_view, &popup_handler, &token);
     ICoreWebView2_add_PermissionRequested(g_view, &permission_handler, &token);
     ICoreWebView2_4 *view4 = NULL;
@@ -737,11 +817,13 @@ static void configure_view(void) {
         ICoreWebView2_4_add_DownloadStarting(view4, &download_handler, &token);
         ICoreWebView2_4_Release(view4);
     } else dp_log("ICoreWebView2_4 missing: saving falls back to the default download behaviour");
-    ICoreWebView2_3 *view3 = NULL;
-    if (SUCCEEDED(ICoreWebView2_QueryInterface(g_view, &IID_ICoreWebView2_3, (void **)&view3)) && view3) {
-        ICoreWebView2_3_SetVirtualHostNameToFolderMapping(view3, UI_HOST, g_ui_dir, COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_DENY_CORS);
-        ICoreWebView2_3_Release(view3);
-    }
+    ICoreWebView2_22 *view22 = NULL;
+    if (SUCCEEDED(ICoreWebView2_QueryInterface(g_view, &IID_ICoreWebView2_22, (void **)&view22)) && view22) {
+        ICoreWebView2_22_AddWebResourceRequestedFilterWithRequestSourceKinds(view22, UI_ORIGIN L"*",
+            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL);
+        ICoreWebView2_22_Release(view22);
+    } else ICoreWebView2_AddWebResourceRequestedFilter(g_view, UI_ORIGIN L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    ICoreWebView2_add_WebResourceRequested(g_view, &resource_handler, &token);
     if (g_config->selftest) {
         ICoreWebView2_CallDevToolsProtocolMethod(g_view, L"Runtime.enable", L"{}", NULL);
         ICoreWebView2_CallDevToolsProtocolMethod(g_view, L"Log.enable", L"{}", NULL);
