@@ -5,6 +5,10 @@ image areas from a page. It is one portable executable, `DeltaPDF.exe`: a native
 interface (Microsoft Edge WebView2), with the interface and the loader DLL embedded. It is the same architecture as
 Delta Player.
 
+## Download
+
+Get `DeltaPDF.exe` from the [latest release](https://github.com/Staexl/delta-pdf/releases/latest) and run it; nothing is installed. It needs Windows 10 or 11 (64-bit) with the Microsoft Edge WebView2 Runtime, which Windows 11 already has. The program is not code-signed, so SmartScreen may warn on first start. To check the download, compare `Get-FileHash DeltaPDF.exe` with the release's `SHA256SUMS.txt`.
+
 ## Features
 
 - Open one or more PDFs: Choose PDFs, drag and drop onto the window, "Open with" / drop onto the exe icon, or pass
